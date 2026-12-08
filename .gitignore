@@ -11,4 +11,6 @@ eslint.gas-globals.json
 
 # GAS 自動反映（scripts/gas-deploy.sh）の作業ディレクトリと clasp 認証情報
 .gas-deploy/
+# CLI からのスクリプトプロパティ更新（scripts/gas-run.sh）の作業ディレクトリと認証情報
+.gas-run/
 .clasprc.json

@@ -18,6 +18,7 @@
  *                    必要スコープ: chat:write, im:write
  *
  *   GITHUB_PAT     : GitHub PAT（repo + workflow 権限）
+ *                    CLI での更新: scripts/gas-run.sh set-property GITHUB_PAT（docs/gas-cli-properties.md）
  *                    AIパイプライン Repository Dispatch 用（github_dispatch.gs）
  *                    ギャップ監視の Issue/PR/docs 読み取りにも使用（gap_monitor.gs）
  *
@@ -220,4 +221,55 @@ function notionCreateComment_(token, pageId, text) {
     return appendRes;
   }
   return commentRes;
+}
+
+// ─────────────────────────────────────────────
+// CLI からのスクリプトプロパティ更新（scripts/gas-run.sh → clasp run）
+// GAS エディタの「プロジェクトの設定」でトークンを保存できない場合の代わりに使う
+// 手順: docs/gas-cli-properties.md
+// ─────────────────────────────────────────────
+
+// 運用データ（EMAIL_DENYLIST_JSON など）を CLI から壊さないよう、更新できるのはシークレットだけにする
+const CLI_WRITABLE_PROPERTIES = [
+  'GITHUB_PAT',
+  'NOTION_TOKEN',
+  'SLACK_TOKEN',
+  'GEMINI_API_KEY',
+  'WEBHOOK_SECRET',
+  'SLACK_SIGNING_SECRET',
+];
+
+/**
+ * スクリプトプロパティを 1 件更新する（clasp run 専用。末尾 _ 無しは scripts.run から呼ぶため）
+ * GITHUB_PAT は GitHub API で有効か確かめてから保存する（無効なトークンで dispatch を止めないため）
+ * 戻り値は値そのものを含めない（clasp run の出力やログに残さないため）
+ */
+function setScriptPropertyFromCli(key, value) {
+  if (!CLI_WRITABLE_PROPERTIES.includes(key)) {
+    throw new Error(
+      `${key} は CLI から更新できません（対象: ${CLI_WRITABLE_PROPERTIES.join(', ')}）`
+    );
+  }
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  if (!trimmed) throw new Error('値が空です');
+
+  let verified = '';
+  if (key === 'GITHUB_PAT') {
+    const res = UrlFetchApp.fetch('https://api.github.com/user', {
+      headers: {
+        Authorization: `Bearer ${trimmed}`,
+        Accept: 'application/vnd.github+json',
+      },
+      muteHttpExceptions: true,
+    });
+    if (res.getResponseCode() !== 200) {
+      throw new Error(
+        `GitHub が新しい GITHUB_PAT を受け付けませんでした（HTTP ${res.getResponseCode()}）。保存していません`
+      );
+    }
+    verified = `、GitHub ユーザー ${JSON.parse(res.getContentText()).login} で確認済み`;
+  }
+
+  PropertiesService.getScriptProperties().setProperty(key, trimmed);
+  return `${key} を更新しました（長さ ${trimmed.length}、末尾 ${trimmed.slice(-4)}${verified}）`;
 }
