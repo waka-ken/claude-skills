@@ -273,18 +273,29 @@ jobs:
             cp .env.example .env.local
             echo "Created .env.local from .env.example"
           fi
-          if [ -f clients/jackson-office/dev.env.example ] && [ ! -f clients/jackson-office/dev.env ]; then
-            mkdir -p clients/jackson-office
-            cp clients/jackson-office/dev.env.example clients/jackson-office/dev.env
-            echo "Created clients/jackson-office/dev.env from example"
-          fi
+          # clients/<クライアント>/dev.env（例: jackson-office / takakyu-projects）
+          for ex in clients/*/dev.env.example; do
+            [ -f "$ex" ] || continue
+            dst="${ex%.example}"
+            if [ ! -f "$dst" ]; then
+              cp "$ex" "$dst"
+              echo "Created $dst from example"
+            fi
+          done
 
           # bind mount 先が無くても落ちないように空ディレクトリを用意
           mkdir -p "$HOME/.aws" "$HOME/.ssh" "$HOME/.claude" "$HOME/.config/gh"
           touch "$HOME/.ssh/known_hosts" || true
+          # ファイルの bind mount 元が無いと Docker がディレクトリを作る。~/.gitconfig が
+          # ディレクトリになると以降の git / gh が全部失敗し、PR URL が取れず AI失敗 になる。
+          for f in "$HOME/.gitconfig" "$HOME/.aws/config" "$HOME/.aws/credentials"; do
+            [ -e "$f" ] || touch "$f"
+          done
 
           export HOST_UID="$(id -u)"
           export HOST_GID="$(id -g)"
+          # `user: "${UID}:${GID}"` で実行ユーザーを合わせる compose 向け（bash の UID は未 export）
+          export UID GID="$(id -g)"
           export HOST_PROJECT_ROOT="${PWD}"
           export AWS_REGION="${AWS_REGION:-ap-northeast-1}"
 
@@ -371,9 +382,9 @@ jobs:
         run: |
           set -euo pipefail
           BRANCH="${{ needs.design.outputs.branch }}"
-          URL=$(gh pr list --head "$BRANCH" --json url --jq '.[0].url' || true)
+          URL=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --json url --jq '.[0].url' || true)
           if [ -z "$URL" ]; then
-            URL=$(gh pr list --state open --limit 5 --json url,headRefName \
+            URL=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --limit 5 --json url,headRefName \
               --jq ".[] | select(.headRefName|startswith(\"ai/notion\")) | .url" | head -n1 || true)
           fi
           echo "url=${URL}" >> "$GITHUB_OUTPUT"
