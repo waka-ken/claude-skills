@@ -273,11 +273,15 @@ jobs:
             cp .env.example .env.local
             echo "Created .env.local from .env.example"
           fi
-          if [ -f clients/jackson-office/dev.env.example ] && [ ! -f clients/jackson-office/dev.env ]; then
-            mkdir -p clients/jackson-office
-            cp clients/jackson-office/dev.env.example clients/jackson-office/dev.env
-            echo "Created clients/jackson-office/dev.env from example"
-          fi
+          # clients/<クライアント>/dev.env（例: jackson-office / takakyu-projects）
+          for ex in clients/*/dev.env.example; do
+            [ -f "$ex" ] || continue
+            dst="${ex%.example}"
+            if [ ! -f "$dst" ]; then
+              cp "$ex" "$dst"
+              echo "Created $dst from example"
+            fi
+          done
 
           # bind mount 先が無くても落ちないように空ディレクトリを用意
           mkdir -p "$HOME/.aws" "$HOME/.ssh" "$HOME/.claude" "$HOME/.config/gh"
@@ -290,6 +294,8 @@ jobs:
 
           export HOST_UID="$(id -u)"
           export HOST_GID="$(id -g)"
+          # `user: "${UID}:${GID}"` で実行ユーザーを合わせる compose 向け（bash の UID は未 export）
+          export UID GID="$(id -g)"
           export HOST_PROJECT_ROOT="${PWD}"
           export AWS_REGION="${AWS_REGION:-ap-northeast-1}"
 
