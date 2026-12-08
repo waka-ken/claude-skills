@@ -282,6 +282,11 @@ jobs:
           # bind mount 先が無くても落ちないように空ディレクトリを用意
           mkdir -p "$HOME/.aws" "$HOME/.ssh" "$HOME/.claude" "$HOME/.config/gh"
           touch "$HOME/.ssh/known_hosts" || true
+          # ファイルの bind mount 元が無いと Docker がディレクトリを作る。~/.gitconfig が
+          # ディレクトリになると以降の git / gh が全部失敗し、PR URL が取れず AI失敗 になる。
+          for f in "$HOME/.gitconfig" "$HOME/.aws/config" "$HOME/.aws/credentials"; do
+            [ -e "$f" ] || touch "$f"
+          done
 
           export HOST_UID="$(id -u)"
           export HOST_GID="$(id -g)"
@@ -371,9 +376,9 @@ jobs:
         run: |
           set -euo pipefail
           BRANCH="${{ needs.design.outputs.branch }}"
-          URL=$(gh pr list --head "$BRANCH" --json url --jq '.[0].url' || true)
+          URL=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --json url --jq '.[0].url' || true)
           if [ -z "$URL" ]; then
-            URL=$(gh pr list --state open --limit 5 --json url,headRefName \
+            URL=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --limit 5 --json url,headRefName \
               --jq ".[] | select(.headRefName|startswith(\"ai/notion\")) | .url" | head -n1 || true)
           fi
           echo "url=${URL}" >> "$GITHUB_OUTPUT"
