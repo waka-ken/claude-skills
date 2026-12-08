@@ -151,5 +151,6 @@ docs/mandatory-email-setup.md        # メール監視セットアップ
 - [Notion Automation](docs/notion-automation-setup.md)
 - [GitHub Actions 導入](docs/github-actions-setup.md)
 - [GAS 自動反映（main マージ → Apps Script）](docs/gas-auto-deploy.md)
+- [スクリプトプロパティを CLI で更新（GITHUB_PAT など）](docs/gas-cli-properties.md)
 - [必須対応メール → Notion 提案](docs/mandatory-email-to-notion-proposal.md)
 - [必須対応メール監視セットアップ](docs/mandatory-email-setup.md)
