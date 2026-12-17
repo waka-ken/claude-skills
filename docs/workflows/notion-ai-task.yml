@@ -5,7 +5,6 @@
 #   CLAUDE_CODE_OAUTH_TOKEN  - Claude Code (Pro/Max) の OAuth トークン
 #                              生成: `claude setup-token`
 #   NOTION_TOKEN             - Notion 書き戻し用インテグレーション
-#   SLACK_TOKEN              - （任意）完了/失敗の DM 通知。GAS と同じ Bot Token
 #
 # トリガー: GAS からの repository_dispatch (event_type: notion-ai-task)
 #
@@ -213,7 +212,6 @@ jobs:
         if: failure()
         env:
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
-          SLACK_TOKEN: ${{ secrets.SLACK_TOKEN }}
         run: |
           RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           MSG="Phase1(設計) 失敗: ${RUN_URL}"
@@ -236,15 +234,6 @@ jobs:
                 parent: { page_id: $page },
                 rich_text: [{ type: "text", text: { content: $text } }]
               }')"
-          fi
-          if [ -n "${SLACK_TOKEN:-}" ]; then
-            curl -sS -X POST "https://slack.com/api/chat.postMessage" \
-              -H "Authorization: Bearer ${SLACK_TOKEN}" \
-              -H "Content-Type: application/json" \
-              --data "$(jq -n --arg text "⚠️ AI設計失敗\nタスク: ${TASK_TITLE}\n${MSG}" '{
-                channel: "U0AP2H08DE3",
-                text: $text
-              }')" >/dev/null || true
           fi
 
   implement:
@@ -494,7 +483,6 @@ jobs:
         if: success() && steps.pr.outputs.url != ''
         env:
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
-          SLACK_TOKEN: ${{ secrets.SLACK_TOKEN }}
           PR_URL: ${{ steps.pr.outputs.url }}
           PR_SUMMARY: ${{ steps.pr.outputs.summary }}
           PR_FILES: ${{ steps.pr.outputs.files }}
@@ -533,23 +521,10 @@ jobs:
               rich_text: [{ type: "text", text: { content: $text } }]
             }')"
 
-          if [ -n "${SLACK_TOKEN:-}" ]; then
-            SLACK_TEXT=$(printf '✅ AI実装完了\nタスク: %s\nPR: %s\n変更: %s\nNotion page: %s' \
-              "$TASK_TITLE" "$PR_URL" "${PR_FILES:-(なし)}" "$NOTION_PAGE_ID")
-            curl -sS -X POST "https://slack.com/api/chat.postMessage" \
-              -H "Authorization: Bearer ${SLACK_TOKEN}" \
-              -H "Content-Type: application/json" \
-              --data "$(jq -n --arg text "$SLACK_TEXT" '{
-                channel: "U0AP2H08DE3",
-                text: $text
-              }')" >/dev/null || true
-          fi
-
       - name: Notion → AI失敗
         if: failure()
         env:
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
-          SLACK_TOKEN: ${{ secrets.SLACK_TOKEN }}
           PR_URL: ${{ steps.pr.outputs.url }}
         run: |
           MSG="GitHub Actions implement failed. run=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
@@ -590,13 +565,4 @@ jobs:
                 parent: { page_id: $page },
                 rich_text: [{ type: "text", text: { content: $text } }]
               }')"
-          fi
-          if [ -n "${SLACK_TOKEN:-}" ]; then
-            curl -sS -X POST "https://slack.com/api/chat.postMessage" \
-              -H "Authorization: Bearer ${SLACK_TOKEN}" \
-              -H "Content-Type: application/json" \
-              --data "$(jq -n --arg text "⚠️ AI実装失敗\nタスク: ${TASK_TITLE}\n${MSG}" '{
-                channel: "U0AP2H08DE3",
-                text: $text
-              }')" >/dev/null || true
           fi

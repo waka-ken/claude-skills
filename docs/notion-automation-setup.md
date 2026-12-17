@@ -58,7 +58,7 @@ GAS pollAiRequests
 GitHub repository_dispatch (notion-ai-task)
         ↓
 Actions: 設計 → 実装 → PR
-        ↓ Slack「完了/失敗」+ Notionコメント（対応サマリー）
+        ↓ Notionコメント（完了/失敗・対応サマリー）
 Notion: AIステータス / PR URL 更新
 ```
 

@@ -131,8 +131,8 @@ Notion オートメーションは有料のため、**GAS の5分ポーリング
 
 - トリガー: `repository_dispatch` / `notion-ai-task`
 - Phase 1: 設計 → `.ai_todo.md` → Notion `AI実装中` + 設計コメント
-- Phase 2: Claude Code Action → PR → Notion `PR作成済` + `PR URL` + **結果コメント** + Slack 完了通知
-- 失敗: `AI失敗` + `AI最終エラー` + コメント + Slack
+- Phase 2: Claude Code Action → PR → Notion `PR作成済` + `PR URL` + **結果コメント**
+- 失敗: `AI失敗` + `AI最終エラー` + コメント
 - サンプル: [`docs/workflows/notion-ai-task.yml`](workflows/notion-ai-task.yml)
 
 ## 7. なぜこの構成か
