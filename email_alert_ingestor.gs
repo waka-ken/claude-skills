@@ -6,25 +6,26 @@
  * ※ 仕様: docs/mandatory-email-to-notion-proposal.md
  *
  * ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- * 【処理フロー】（15分ごと）
+ * 【停止中（2026-12-17）】
+ *   pollEmailAlerts はトリガーが動くと自分のトリガーを消して終わる。
+ *   setupEmailAlertTrigger / testEmailAlertIngest は例外を投げる（うっかり再開しないため）。
+ *   元の処理は runEmailAlerts_ に残してある。
  *
+ * 【再開の手順】
+ *   1. PR で pollEmailAlerts の中身を runEmailAlerts_() の呼び出しに戻し、
+ *      setupEmailAlertTrigger / testEmailAlertIngest 先頭の throw を消す
+ *   2. マージ（gas-deploy で GAS に反映）後、GAS エディタで setupEmailAlertTrigger() を 1 回実行
+ *   必要なプロパティ: NOTION_TOKEN / GEMINI_API_KEY / EMAIL_MONITOR_ADDRESS（SLACK_TOKEN は不要）
+ *
+ * 【処理フロー】（15分ごと）
  *   ① 監視アドレス宛の未読を取得（Promotions/Social・処理済・カットオフ以前は除外）
  *   ② denylist に当たれば処理済にしてスキップ
  *   ③ Gemini で要対応判定 + Notionプロジェクト分類
- *   ④ 要対応・要確認のみ Notion オールタスクへ作成（プロジェクト relation 付き）+ Slack DM（受信日時付き）
- *   ⑤ Slack スレッド返信で「無視」(denylist) / コメント(Notion) を受付
- *   ⑥ Gmail に処理済ラベルを付与して既読化
+ *   ④ 要対応・要確認のみ Notion オールタスクへ作成（プロジェクト relation 付き）
+ *   ⑤ Gmail に処理済ラベルを付与して既読化
  *
+ *   通知は送らない。結果は Notion のタスクと実行ログで確認する。
  *   プロジェクト一覧はハードコードせず、毎回 [DB]プロジェクト管理 から取得する。
- *   Slack スレッド操作は Web App doPost + Event Subscriptions が必要
- *   （手順: docs/mandatory-email-setup.md）
-
- * 【初回セットアップ】
- *   1. common.gs / email_alert_ingestor.gs を GAS に貼り付け
- *   2. スクリプトプロパティに EMAIL_MONITOR_ADDRESS を設定
- *      （加えて NOTION_TOKEN / GEMINI_API_KEY / SLACK_TOKEN）
- *   3. setupEmailAlertTrigger() を一度だけ実行
- *   4. testEmailAlertIngest() で動作確認
  *
  * 【クォータ余裕】
  *   - ポーリング: 15分間隔（1日96回）
@@ -54,16 +55,22 @@ const EMAIL_BODY_MAX_CHARS = 6000;
 const EMAIL_PROCESSED_KEY = 'EMAIL_PROCESSED_IDS_JSON';
 const EMAIL_PROCESSED_MAX = 400;
 const EMAIL_DENYLIST_KEY = 'EMAIL_DENYLIST_JSON';
-const EMAIL_SLACK_THREAD_KEY = 'EMAIL_SLACK_THREAD_MAP_JSON';
-const EMAIL_SLACK_THREAD_MAX = 120;
-const EMAIL_SLACK_EVENT_KEY = 'EMAIL_SLACK_EVENT_IDS_JSON';
-const EMAIL_SLACK_EVENT_MAX = 80;
 const EMAIL_GEMINI_MODEL = 'gemini-2.5-flash';
+
+const EMAIL_PAUSED_MESSAGE =
+  'メール監視は停止中です（2026-12-17）。再開の手順は email_alert_ingestor.gs の冒頭を参照';
 
 // ─────────────────────────────────────────────
 // メイン（時間トリガー）
 // ─────────────────────────────────────────────
+/** 停止中: 自分のトリガーを消して終わる。Gmail / Notion / Gemini には触らない */
 function pollEmailAlerts() {
+  const removed = removeTriggersFor_('pollEmailAlerts');
+  Logger.log(`${EMAIL_PAUSED_MESSAGE}（トリガー ${removed} 件を削除）`);
+}
+
+/** 元の処理（停止中は呼ばれない）。再開時は pollEmailAlerts から呼ぶ */
+function runEmailAlerts_() {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) {
     Logger.log('pollEmailAlerts: 他の実行中のためスキップ');
@@ -79,11 +86,10 @@ function pollEmailAlerts() {
 
     const notionToken = props.getProperty('NOTION_TOKEN');
     const geminiApiKey = props.getProperty('GEMINI_API_KEY');
-    const slackToken = props.getProperty('SLACK_TOKEN');
     const monitorAddr = resolveMonitorAddress_();
 
-    if (!notionToken || !geminiApiKey || !slackToken) {
-      throw new Error('NOTION_TOKEN / GEMINI_API_KEY / SLACK_TOKEN のいずれかが未設定です');
+    if (!notionToken || !geminiApiKey) {
+      throw new Error('NOTION_TOKEN / GEMINI_API_KEY のいずれかが未設定です');
     }
     assertMonitorMailbox_(monitorAddr);
 
@@ -116,29 +122,18 @@ function pollEmailAlerts() {
           openOps,
           notionToken,
           geminiApiKey,
-          slackToken,
           monitorAddr,
         });
         summary[result] = (summary[result] || 0) + 1;
       } catch (e) {
         summary.errors++;
-        Logger.log('メール処理エラー: ' + e.message);
-        notifySlack_(
-          slackToken,
-          `⚠️ メール監視で1通の処理に失敗しました\n件名: ${safeSubject_(message)}\nエラー: ${e.message}`
-        );
+        Logger.log(`メール処理エラー: 件名: ${safeSubject_(message)} / エラー: ${e.message}`);
         markThreadDone_(thread, doneLabel);
       }
     }
 
     saveProcessedIds_(processedIds);
-    Logger.log('pollEmailAlerts 完了: ' + JSON.stringify(summary));
-  } catch (e) {
-    const slackToken = PropertiesService.getScriptProperties().getProperty('SLACK_TOKEN');
-    if (slackToken) {
-      notifySlack_(slackToken, `⚠️ メール監視ジョブ自体が失敗しました\nエラー: ${e.message}`);
-    }
-    throw e;
+    Logger.log('runEmailAlerts_ 完了: ' + JSON.stringify(summary));
   } finally {
     lock.releaseLock();
   }
@@ -157,7 +152,6 @@ function processOneMessage_({
   openOps,
   notionToken,
   geminiApiKey,
-  slackToken,
   monitorAddr,
 }) {
   const messageId = String(message.getId());
@@ -239,88 +233,10 @@ function processOneMessage_({
   });
   if (fingerprint && page?.id) (openOps || []).push({ id: page.id, fingerprint: fingerprint });
 
-  const pageUrl = page?.url || '(URL不明)';
-  const urgency =
-    judgment.urgency === 'urgent' ? '🚨緊急' : judgment.urgency === 'low' ? '低' : '通常';
-  const projectLabel = formatProjectAssignLabel_(projectAssign);
-  const textLines = [
-    `📨 *必須対応メールを検知*（${urgency}）`,
-    `受信: *${receivedDisplay}*（JST）`,
-    `監視: ${monitorAddr}`,
-    `プロジェクト: ${projectLabel}`,
-    `サービス: ${judgment.service || 'Other'}`,
-    `件名: ${subject}`,
-    `From: ${from}`,
-    `判定: ${category}`,
-    `要約: ${judgment.summary || ''}`,
-    `Notion: ${pageUrl}`,
-  ].join('\n');
-
-  const blocks = buildEmailAlertSlackBlocks_(textLines, pageUrl);
-  const slackRes = postSlackDm_(slackToken, textLines, { blocks: blocks });
-
-  if (slackRes.ok && slackRes.ts) {
-    saveEmailSlackThreadContext_(slackRes.ts, {
-      from: from,
-      notionPageId: page?.id || null,
-      subject: subject,
-      messageId: messageId,
-      pageUrl: pageUrl,
-    });
-  } else {
-    Logger.log('Slack 投稿失敗: ' + (slackRes.error || 'unknown'));
-  }
+  Logger.log(`Notion タスクを作成: ${subject} → ${page?.url || '(URL不明)'}`);
 
   markThreadDone_(thread, doneLabel);
   return 'created';
-}
-
-function buildEmailAlertSlackBlocks_(textLines, pageUrl) {
-  const elements = [
-    {
-      type: 'button',
-      action_id: 'email_deny',
-      text: { type: 'plain_text', text: '送信元を無視', emoji: true },
-      style: 'danger',
-      value: 'deny',
-    },
-    {
-      type: 'button',
-      action_id: 'email_comment',
-      text: { type: 'plain_text', text: 'コメント投稿', emoji: true },
-      value: 'comment',
-    },
-  ];
-
-  if (pageUrl && String(pageUrl).indexOf('http') === 0) {
-    elements.push({
-      type: 'button',
-      action_id: 'email_open_notion',
-      text: { type: 'plain_text', text: 'Notionを開く', emoji: true },
-      url: String(pageUrl),
-    });
-  }
-
-  return [
-    {
-      type: 'section',
-      text: { type: 'mrkdwn', text: String(textLines).slice(0, 2900) },
-    },
-    {
-      type: 'actions',
-      block_id: 'email_alert_actions',
-      elements: elements,
-    },
-    {
-      type: 'context',
-      elements: [
-        {
-          type: 'mrkdwn',
-          text: '「コメント投稿」= Slackモーダル / 「Notionを開く」= ブラウザで直接コメント',
-        },
-      ],
-    },
-  ];
 }
 
 // ─────────────────────────────────────────────
@@ -975,457 +891,25 @@ function emailParagraph_(text) {
 }
 
 // ─────────────────────────────────────────────
-// Slack 操作（ボタン主系統 / スレッド返信は互換用）
-// ─────────────────────────────────────────────
-/**
- * Slack Interactivity（ボタン・モーダル）
- * message.ts をキーに通知コンテキストを引く。
- */
-function handleEmailAlertSlackInteraction_(payload) {
-  const props = PropertiesService.getScriptProperties();
-  const slackToken = props.getProperty('SLACK_TOKEN');
-  const notionToken = props.getProperty('NOTION_TOKEN');
-
-  if (payload.type === 'block_actions') {
-    const action = (payload.actions && payload.actions[0]) || {};
-    const messageTs = payload.message?.ts || payload.container?.message_ts || '';
-    const ctx = loadEmailSlackThreadContext_(messageTs);
-    if (!ctx) {
-      postSlackDm_(
-        slackToken,
-        '⚠️ この通知のコンテキストが見つかりません。`testEmailAlertSlackButtons` を再実行してください。'
-      );
-      return null;
-    }
-
-    if (action.action_id === 'email_deny') {
-      const target = extractEmailAddress_(ctx.from) || ctx.from;
-      if (!target) {
-        postSlackDm_(slackToken, '⚠️ 無視対象の送信元を特定できませんでした。', {
-          thread_ts: messageTs,
-        });
-        return null;
-      }
-      addEmailDenylist(target);
-      postSlackDm_(slackToken, `✅ 送信元を denylist に追加しました: \`${target}\``, {
-        thread_ts: messageTs,
-      });
-      return null;
-    }
-
-    if (action.action_id === 'email_open_notion') {
-      return null;
-    }
-
-    if (action.action_id === 'email_comment') {
-      const triggerId = payload.trigger_id;
-      if (!triggerId) {
-        postSlackDm_(slackToken, '⚠️ trigger_id がありません。', { thread_ts: messageTs });
-        return null;
-      }
-      if (!ctx.notionPageId) {
-        postSlackDm_(
-          slackToken,
-          '⚠️ コメント先 Notion が未設定です。`TEST_PAGE_ID` を設定して再テストするか、本番通知から試してください。',
-          { thread_ts: messageTs }
-        );
-        return null;
-      }
-
-      // trigger_id は約3秒で失効するため、先に views.open だけ行う
-      const viewRes = openSlackModal_(slackToken, triggerId, {
-        type: 'modal',
-        callback_id: 'email_comment_modal',
-        private_metadata: JSON.stringify({
-          messageTs: messageTs,
-          notionPageId: ctx.notionPageId,
-        }),
-        title: { type: 'plain_text', text: 'コメント追加' },
-        submit: { type: 'plain_text', text: '投稿' },
-        close: { type: 'plain_text', text: 'キャンセル' },
-        blocks: [
-          {
-            type: 'input',
-            block_id: 'comment_block',
-            label: { type: 'plain_text', text: 'Notion タスクへのコメント' },
-            element: {
-              type: 'plain_text_input',
-              action_id: 'comment_text',
-              multiline: true,
-              placeholder: { type: 'plain_text', text: '対応メモや次アクションなど' },
-            },
-          },
-        ],
-      });
-      if (!viewRes.ok) {
-        postSlackDm_(
-          slackToken,
-          '⚠️ モーダルを開けませんでした: `' + (viewRes.error || 'unknown') + '`',
-          { thread_ts: messageTs }
-        );
-      }
-      return null;
-    }
-
-    return null;
-  }
-
-  if (payload.type === 'view_submission' && payload.view?.callback_id === 'email_comment_modal') {
-    // 重要: Slack は投稿から約3秒以内に「空200」か response_action が必要。
-    // ここで Slack へ追加投稿するとタイムアウトしやすいので Notion のみ行う。
-    try {
-      let meta = {};
-      try {
-        meta = JSON.parse(payload.view.private_metadata || '{}');
-      } catch (_) {}
-
-      const notionPageId = normalizeNotionId_(meta.notionPageId || '');
-      const comment = payload.view?.state?.values?.comment_block?.comment_text?.value || '';
-      const text = String(comment).trim();
-
-      if (!text) {
-        return {
-          response_action: 'errors',
-          errors: { comment_block: 'コメントを入力してください' },
-        };
-      }
-
-      if (!notionPageId || !notionToken) {
-        return {
-          response_action: 'errors',
-          errors: {
-            comment_block: 'Notion 連携不足です。TEST_PAGE_ID / NOTION_TOKEN を確認してください',
-          },
-        };
-      }
-
-      const commentRes = notionCreateComment_(notionToken, notionPageId, '💬 Slackより:\n' + text);
-      if (commentRes?.object === 'error') {
-        Logger.log('Notion comment error: ' + JSON.stringify(commentRes));
-        return {
-          response_action: 'errors',
-          errors: {
-            comment_block:
-              'Notion投稿失敗: ' +
-              String(commentRes.message || commentRes.code || 'error').slice(0, 80),
-          },
-        };
-      }
-      // Comments API 権限不足時は本文追記にフォールバック済み
-      return null;
-    } catch (err) {
-      Logger.log('view_submission error: ' + (err?.message || err));
-      return {
-        response_action: 'errors',
-        errors: {
-          comment_block: '処理エラー: ' + String(err?.message || err).slice(0, 80),
-        },
-      };
-    }
-  }
-
-  return null;
-}
-
-/**
- * Slack Event Subscriptions（スレッド返信・互換用）
- */
-function handleEmailAlertSlackEvent_(body, gasEvent) {
-  verifySlackRequestIfConfigured_(gasEvent);
-
-  const event = body.event || {};
-  const eventId = body.event_id || event.client_msg_id || event.ts || '';
-
-  if (event.type !== 'message') {
-    return { ok: true, skipped: 'not_message' };
-  }
-  if (event.subtype && event.subtype !== 'file_share') {
-    return { ok: true, skipped: 'subtype_' + event.subtype };
-  }
-  if (event.bot_id || event.bot_profile) {
-    return { ok: true, skipped: 'bot' };
-  }
-  if (!event.thread_ts || event.thread_ts === event.ts) {
-    return { ok: true, skipped: 'not_thread_reply' };
-  }
-
-  if (eventId && wasSlackEventProcessed_(eventId)) {
-    return { ok: true, skipped: 'duplicate_event' };
-  }
-  if (eventId) markSlackEventProcessed_(eventId);
-
-  const threadTs = event.thread_ts;
-  const ctx = loadEmailSlackThreadContext_(threadTs);
-  if (!ctx) {
-    return { ok: true, skipped: 'unknown_thread' };
-  }
-
-  const text = String(event.text || '').trim();
-  if (!text) return { ok: true, skipped: 'empty' };
-
-  const props = PropertiesService.getScriptProperties();
-  const slackToken = props.getProperty('SLACK_TOKEN');
-  const notionToken = props.getProperty('NOTION_TOKEN');
-
-  const ignoreMatch = text.match(/^(?:無視|ignore|deny)\s*(.*)$/i);
-  if (ignoreMatch) {
-    const arg = String(ignoreMatch[1] || '').trim();
-    const target = arg || extractEmailAddress_(ctx.from) || ctx.from;
-    if (!target) {
-      replyEmailSlackThread_(slackToken, threadTs, '⚠️ 無視対象の送信元を特定できませんでした。');
-      return { ok: false, error: 'no_deny_target' };
-    }
-    addEmailDenylist(target);
-    replyEmailSlackThread_(
-      slackToken,
-      threadTs,
-      `✅ 送信元を denylist に追加しました: \`${target}\``
-    );
-    return { ok: true, action: 'denylist', target: target };
-  }
-
-  if (!ctx.notionPageId || !notionToken) {
-    replyEmailSlackThread_(slackToken, threadTs, '⚠️ Notion コメントできませんでした。');
-    return { ok: false, error: 'no_notion_page' };
-  }
-
-  const commentRes = notionCreateComment_(notionToken, ctx.notionPageId, '💬 Slackより:\n' + text);
-  if (commentRes?.object === 'error') {
-    replyEmailSlackThread_(slackToken, threadTs, '⚠️ Notion コメント追加に失敗しました。');
-    return { ok: false, error: 'notion_comment_failed' };
-  }
-
-  replyEmailSlackThread_(slackToken, threadTs, '✅ Notion タスクにコメントを追加しました。');
-  return { ok: true, action: 'comment', pageId: ctx.notionPageId };
-}
-
-function replyEmailSlackThread_(token, threadTs, text) {
-  if (!token || !threadTs) return;
-  postSlackDm_(token, text, { thread_ts: threadTs });
-}
-
-function extractEmailAddress_(fromHeader) {
-  const m = String(fromHeader || '').match(/[\w.+-]+@[\w.-]+/);
-  return m ? m[0].toLowerCase() : '';
-}
-
-function saveEmailSlackThreadContext_(threadTs, ctx) {
-  const map = loadEmailSlackThreadMap_();
-  map[String(threadTs)] = {
-    from: ctx.from || '',
-    notionPageId: ctx.notionPageId || null,
-    subject: ctx.subject || '',
-    messageId: ctx.messageId || '',
-    pageUrl: ctx.pageUrl || '',
-    savedAt: new Date().toISOString(),
-  };
-  const keys = Object.keys(map);
-  if (keys.length > EMAIL_SLACK_THREAD_MAX) {
-    keys.sort(function (a, b) {
-      return String(map[a].savedAt || '').localeCompare(String(map[b].savedAt || ''));
-    });
-    keys.slice(0, keys.length - EMAIL_SLACK_THREAD_MAX).forEach(function (k) {
-      delete map[k];
-    });
-  }
-  PropertiesService.getScriptProperties().setProperty(EMAIL_SLACK_THREAD_KEY, JSON.stringify(map));
-}
-
-function loadEmailSlackThreadContext_(threadTs) {
-  const map = loadEmailSlackThreadMap_();
-  return map[String(threadTs)] || null;
-}
-
-function loadEmailSlackThreadMap_() {
-  const raw = PropertiesService.getScriptProperties().getProperty(EMAIL_SLACK_THREAD_KEY) || '{}';
-  try {
-    const obj = JSON.parse(raw);
-    return obj && typeof obj === 'object' ? obj : {};
-  } catch (_) {
-    return {};
-  }
-}
-
-function wasSlackEventProcessed_(eventId) {
-  const ids = loadSlackEventIds_();
-  return ids.indexOf(String(eventId)) !== -1;
-}
-
-function markSlackEventProcessed_(eventId) {
-  const ids = loadSlackEventIds_();
-  ids.push(String(eventId));
-  const trimmed = ids.slice(-EMAIL_SLACK_EVENT_MAX);
-  PropertiesService.getScriptProperties().setProperty(
-    EMAIL_SLACK_EVENT_KEY,
-    JSON.stringify(trimmed)
-  );
-}
-
-function loadSlackEventIds_() {
-  const raw = PropertiesService.getScriptProperties().getProperty(EMAIL_SLACK_EVENT_KEY) || '[]';
-  try {
-    const arr = JSON.parse(raw);
-    return Array.isArray(arr) ? arr.map(String) : [];
-  } catch (_) {
-    return [];
-  }
-}
-
-/**
- * SLACK_SIGNING_SECRET があるときだけ署名検証する。
- */
-function verifySlackRequestIfConfigured_(gasEvent) {
-  const secret = PropertiesService.getScriptProperties().getProperty('SLACK_SIGNING_SECRET');
-  if (!secret) return;
-
-  // Apps Script ではヘッダ取得が限られるため、可能な範囲で検証
-  // HtmlService/WebApp: e.parameter には来ない。一部環境では取得不可のため、
-  // Signing Secret 設定時は「検証スキップ不可」ではなく警告ログに留める実装もあるが、
-  // ここでは X-Slack-Signature が取れる場合のみ厳密検証する。
-  const signature =
-    gasEvent?.parameter?.['x-slack-signature'] ||
-    (typeof gasEvent?.headers === 'object'
-      ? gasEvent.headers['X-Slack-Signature'] || gasEvent.headers['x-slack-signature']
-      : null);
-  const timestamp =
-    gasEvent?.parameter?.['x-slack-request-timestamp'] ||
-    (typeof gasEvent?.headers === 'object'
-      ? gasEvent.headers['X-Slack-Request-Timestamp'] ||
-        gasEvent.headers['x-slack-request-timestamp']
-      : null);
-
-  if (!signature || !timestamp) {
-    Logger.log('SLACK_SIGNING_SECRET 設定済みだが署名ヘッダを取得できないため検証スキップ');
-    return;
-  }
-
-  const base = 'v0:' + timestamp + ':' + (gasEvent?.postData?.contents || '');
-  const digest = Utilities.computeHmacSha256Signature(base, secret);
-  const hex = digest
-    .map(function (b) {
-      const v = (b < 0 ? b + 256 : b).toString(16);
-      return v.length === 1 ? '0' + v : v;
-    })
-    .join('');
-  const expected = 'v0=' + hex;
-  if (expected !== signature) {
-    throw new Error('invalid_slack_signature');
-  }
-}
-
-// ─────────────────────────────────────────────
 // トリガー設定・テスト
 // ─────────────────────────────────────────────
+/** 停止中は例外を投げる。再開時は先頭の throw を消す（手順はファイル冒頭） */
 function setupEmailAlertTrigger() {
-  ScriptApp.getProjectTriggers()
-    .filter(function (t) {
-      return t.getHandlerFunction() === 'pollEmailAlerts';
-    })
-    .forEach(function (t) {
-      ScriptApp.deleteTrigger(t);
-    });
-
+  throw new Error(EMAIL_PAUSED_MESSAGE);
+  // eslint-disable-next-line no-unreachable
+  removeTriggersFor_('pollEmailAlerts');
   ScriptApp.newTrigger('pollEmailAlerts').timeBased().everyMinutes(EMAIL_POLL_MINUTES).create();
-
   Logger.log('pollEmailAlerts を ' + EMAIL_POLL_MINUTES + ' 分ごとに設定しました');
 }
 
 function removeEmailAlertTrigger() {
-  ScriptApp.getProjectTriggers()
-    .filter(function (t) {
-      return t.getHandlerFunction() === 'pollEmailAlerts';
-    })
-    .forEach(function (t) {
-      ScriptApp.deleteTrigger(t);
-    });
-  Logger.log('pollEmailAlerts トリガーを削除しました');
+  const removed = removeTriggersFor_('pollEmailAlerts');
+  Logger.log(`pollEmailAlerts トリガーを ${removed} 件削除しました`);
 }
 
-/** 手動テスト（本番と同じ処理を1回実行） */
+/** 手動テスト（本番と同じ処理を1回実行）。停止中は例外を投げる */
 function testEmailAlertIngest() {
-  pollEmailAlerts();
-}
-
-/**
- * Slack ボタン動作の単体テスト（メール不要）
- * オールタスク管理に仮タスクを1件作成し、その個別ページへコメントできることを確認する。
- * （TEST_PAGE_ID にプロジェクト親を入れると、親のコメント欄に付いてしまう）
- *
- * スクリプトプロパティ: SLACK_TOKEN / NOTION_TOKEN 必須
- */
-function testEmailAlertSlackButtons() {
-  const props = PropertiesService.getScriptProperties();
-  const slackToken = props.getProperty('SLACK_TOKEN');
-  const notionToken = props.getProperty('NOTION_TOKEN');
-  if (!slackToken) throw new Error('SLACK_TOKEN が未設定です');
-  if (!notionToken) throw new Error('NOTION_TOKEN が未設定です');
-
-  // 個別タスクを新規作成（プロジェクト親ページではない）
-  const created = createEmailTask_(notionToken, {
-    judgment: {
-      title: '【テスト】Slackコメント確認用',
-      service: 'Test',
-      category: 'review',
-      urgency: 'low',
-      summary: 'Slackボタンからのコメント先確認用。不要なら削除してよい。',
-      action_steps: ['コメントがこのタスクに付くことを確認する'],
-      done_criteria: ['確認後に削除または完了にする'],
-      due_date: null,
-    },
-    from: 'Test Sender <test-ignore@example.com>',
-    subject: 'Slack button test',
-    receivedIso: Utilities.formatDate(new Date(), 'Asia/Tokyo', "yyyy-MM-dd'T'HH:mm:ssXXX"),
-    messageId: 'test-msg-' + Date.now(),
-    monitorAddr: (function () {
-      try {
-        return resolveMonitorAddress_();
-      } catch (_) {
-        return 'test@example.com';
-      }
-    })(),
-    projectAssign: {
-      mode: 'default',
-      project: findDefaultProject_(fetchActiveProjects_(notionToken)),
-    },
-  });
-
-  if (!created?.id) {
-    throw new Error('テスト用タスク作成失敗: ' + JSON.stringify(created));
-  }
-
-  const taskPageId = created.id;
-  const pageUrl = created.url || 'https://www.notion.so/' + String(taskPageId).replace(/-/g, '');
-  Logger.log('テスト用個別タスク: ' + pageUrl);
-
-  const textLines = [
-    '📨 *【テスト】必須対応メール通知（ボタン確認用）*',
-    'プロジェクト: Jackson office project（デフォルト・未分類）',
-    'サービス: Test',
-    '件名: Slack button test',
-    'From: Test Sender <test-ignore@example.com>',
-    '判定: review',
-    '要約: 「コメント投稿」すると *この個別タスク* にコメントが付きます。',
-    'Notion: ' + pageUrl,
-  ].join('\n');
-
-  const slackRes = postSlackDm_(slackToken, textLines, {
-    blocks: buildEmailAlertSlackBlocks_(textLines, pageUrl),
-  });
-
-  if (!slackRes.ok || !slackRes.ts) {
-    throw new Error('Slack 投稿失敗: ' + (slackRes.error || JSON.stringify(slackRes.raw)));
-  }
-
-  saveEmailSlackThreadContext_(slackRes.ts, {
-    from: 'Test Sender <test-ignore@example.com>',
-    notionPageId: taskPageId,
-    subject: 'Slack button test',
-    messageId: 'test-' + slackRes.ts,
-    pageUrl: pageUrl,
-  });
-
-  Logger.log(
-    '✅ テスト通知を送信しました。Slack の Notion リンクが個別タスクであることを確認してからコメントしてください。'
-  );
-  Logger.log('taskPageId=' + taskPageId);
+  throw new Error(EMAIL_PAUSED_MESSAGE);
+  // eslint-disable-next-line no-unreachable
+  runEmailAlerts_();
 }

@@ -3,7 +3,6 @@
  * Google Apps Script
  *
  * ※ 共通ヘルパーは common.gs を参照
- * ※ 仕様: docs/gap-monitor-spec.md
  *
  * ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  * 【大前提】
@@ -16,10 +15,18 @@
  *   → fingerprint 冪等 → Notion 作成（最大10件/日）
  *   ※ リポ名≠単一プロジェクト。内容からプロジェクトを振分（メール取り込みと同系統）
  *
- * 【セットアップ】
- *   1. Notion に Fingerprint（済）。タグ「保留」「却下」推奨
- *   2. NOTION_TOKEN / GITHUB_PAT / GEMINI_API_KEY（SLACK_TOKEN 推奨）
- *   3. setupGapMonitorTrigger() → testGapMonitor()
+ *   通知は送らない。結果は Notion のタスクと実行ログで確認する。
+ *
+ * 【停止中（2026-12-17）】
+ *   pollGapMonitor はトリガーが動くと自分のトリガーを消して終わる（Notion への起票もしない）。
+ *   setupGapMonitorTrigger / testGapMonitor は例外を投げる（うっかり再開しないため）。
+ *   元の処理は runGapMonitor_ に残してある。
+ *
+ * 【再開の手順】
+ *   1. PR で pollGapMonitor の中身を runGapMonitor_() の呼び出しに戻し
+ *      （LockService の排他も戻す）、setupGapMonitorTrigger / testGapMonitor 先頭の throw を消す
+ *   2. マージ（gas-deploy で GAS に反映）後、GAS エディタで setupGapMonitorTrigger() を 1 回実行
+ *   必要なプロパティ: NOTION_TOKEN / GITHUB_PAT / GEMINI_API_KEY（SLACK_TOKEN は不要）
  * ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
  */
 
@@ -44,39 +51,37 @@ const GAP_PREFIX = {
   surplus: '[ギャップ/余剰]',
 };
 
+const GAP_PAUSED_MESSAGE =
+  'ギャップ監視は停止中です（2026-12-17）。再開の手順は gap_monitor.gs の冒頭を参照';
+
 // ─────────────────────────────────────────────
 // エントリ
 // ─────────────────────────────────────────────
+/** 停止中: 自分のトリガーを消して終わる。GitHub / Notion / Gemini には触らない */
 function pollGapMonitor() {
-  const lock = LockService.getScriptLock();
-  if (!lock.tryLock(10000)) {
-    Logger.log('pollGapMonitor: 他の実行中のためスキップ');
-    return;
-  }
-
-  try {
-    runGapMonitor_({ notifySlack: true });
-  } finally {
-    lock.releaseLock();
-  }
+  const removed = removeTriggersFor_('pollGapMonitor');
+  Logger.log(`${GAP_PAUSED_MESSAGE}（トリガー ${removed} 件を削除）`);
 }
 
+/** 手動実行（本番と同じ処理を1回実行）。停止中は例外を投げる */
 function testGapMonitor() {
-  return runGapMonitor_({ notifySlack: true });
+  throw new Error(GAP_PAUSED_MESSAGE);
+  // eslint-disable-next-line no-unreachable
+  return runGapMonitor_();
 }
 
+/** 停止中は例外を投げる。再開時は先頭の throw を消す（手順はファイル冒頭） */
 function setupGapMonitorTrigger() {
+  throw new Error(GAP_PAUSED_MESSAGE);
+  // eslint-disable-next-line no-unreachable
   removeGapMonitorTrigger();
   ScriptApp.newTrigger('pollGapMonitor').timeBased().atHour(9).everyDays(1).create();
   Logger.log('✅ pollGapMonitor を毎日 9:00 前後（スクリプトのタイムゾーン）に登録しました');
 }
 
 function removeGapMonitorTrigger() {
-  ScriptApp.getProjectTriggers().forEach(function (t) {
-    if (t.getHandlerFunction() === 'pollGapMonitor') {
-      ScriptApp.deleteTrigger(t);
-    }
-  });
+  const removed = removeTriggersFor_('pollGapMonitor');
+  Logger.log(`pollGapMonitor トリガーを ${removed} 件削除しました`);
 }
 
 /**
@@ -85,14 +90,10 @@ function removeGapMonitorTrigger() {
 function checkGapMonitorProperties() {
   const props = PropertiesService.getScriptProperties();
   const required = ['NOTION_TOKEN', 'GITHUB_PAT', 'GEMINI_API_KEY'];
-  const optional = ['SLACK_TOKEN'];
   const report = [];
 
   required.forEach(function (k) {
     report.push((props.getProperty(k) ? 'OK  ' : 'MISSING ') + k);
-  });
-  optional.forEach(function (k) {
-    report.push((props.getProperty(k) ? 'OK  ' : 'empty ') + k + ' (optional)');
   });
 
   const text = report.join('\n');
@@ -171,16 +172,12 @@ function testGithubPatForGap() {
   return text;
 }
 
-/**
- * @param {{ notifySlack?: boolean }} opt
- */
-function runGapMonitor_(opt) {
+/** 元の処理（停止中は呼ばれない）。再開時は pollGapMonitor から呼ぶ */
+function runGapMonitor_() {
   const props = PropertiesService.getScriptProperties();
   const notionToken = props.getProperty('NOTION_TOKEN');
   const githubPat = props.getProperty('GITHUB_PAT');
   const geminiKey = props.getProperty('GEMINI_API_KEY');
-  const slackToken = props.getProperty('SLACK_TOKEN');
-  const notifySlack = !!(opt && opt.notifySlack);
 
   if (!notionToken || !githubPat || !geminiKey) {
     throw new Error('NOTION_TOKEN / GITHUB_PAT / GEMINI_API_KEY を設定してください');
@@ -264,37 +261,15 @@ function runGapMonitor_(opt) {
     }
   });
 
-  if (notifySlack && slackToken && (created > 0 || errors.length > 0)) {
-    let msg =
-      '🔍 ギャップ監視（docs）\n' +
-      '提案候補: ' +
-      proposals.length +
-      ' / スキップ: ' +
-      skipped +
-      ' / 作成: ' +
-      created;
-    if (createdTitles.length) {
-      msg +=
-        '\n' +
-        createdTitles
-          .map(function (t) {
-            return '・' + t;
-          })
-          .join('\n');
-    }
-    if (errors.length) {
-      msg += '\n⚠️ ' + errors.slice(0, 5).join('\n');
-    }
-    notifySlack_(slackToken, msg);
-  }
-
   Logger.log(
-    'pollGapMonitor 完了 created=' +
+    'runGapMonitor_ 完了 created=' +
       created +
       ' skipped=' +
       skipped +
       ' proposals=' +
-      proposals.length
+      proposals.length +
+      (createdTitles.length ? '\n' + createdTitles.join('\n') : '') +
+      (errors.length ? '\nerrors: ' + errors.slice(0, 5).join('\n') : '')
   );
   return {
     created: created,

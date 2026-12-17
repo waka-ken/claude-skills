@@ -10,7 +10,7 @@ main に `*.gs` の変更がマージされると、GitHub Actions（[`.github/w
 3. `GAS_WEBAPP_DEPLOYMENT_ID` があれば新バージョンを作り、Web App のデプロイに割り当てる（URL は変わらない）
 
 時間トリガー（`pollAiRequests` など）は常に最新コードで動くため、2 の時点で反映される。
-Web App（Slack の doPost など）はバージョン固定のため 3 が必要。
+Web App（Notion からの Webhook を受ける `doPost`）はバージョン固定のため 3 が必要。
 
 **GAS 側にリポに無い変更があると止まる**（ずれ検知）。`clasp push` は GAS 側を丸ごと置き換えるため、
 GAS エディタで直接直した内容を古いリポの内容で巻き戻さないよう、GAS 側が「マージ前の main」か「今回のコミット」と

@@ -74,7 +74,6 @@
 | `NOTION_TOKEN` | タスク本文・リポ解決に使用 |
 | `GITHUB_PAT` | Repository Dispatch 認証 |
 | `WEBHOOK_SECRET` | Notion → GAS 簡易認証 |
-| `SLACK_TOKEN` | 開始・失敗の DM 通知（推奨・既存の朝タスク通知と同じ） |
 
 ### 受信（From: Notion Automation）
 
@@ -93,8 +92,8 @@
 4. `GitHubリポジトリ` を解決（タスク優先 → プロジェクトフォールバック。未設定なら `AI失敗`）
 5. **重複スキップ**: 同一リポで、実行中（`AI設計中` / `AI実装中`）または同ポーリング内で先に Dispatch したタスクと類似なら Dispatch せず `AI失敗`（`重複スキップ:` メッセージ）
 6. `POST /repos/{owner}/{repo}/dispatches`（`event_type: notion-ai-task`）
-7. 成功: `AIステータス=AI設計中`、`Dispatch ID` 記録、Notion コメント「受付」、Slack「開始」
-8. 失敗: `AI失敗` + `AI最終エラー` + Notion コメント + Slack
+7. 成功: `AIステータス=AI設計中`、`Dispatch ID` 記録、Notion コメント「受付」
+8. 失敗: `AI失敗` + `AI最終エラー` + Notion コメント
 
 ### 重複スキップ規則（Dispatch 前）
 

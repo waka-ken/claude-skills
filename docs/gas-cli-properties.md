@@ -6,7 +6,7 @@ GAS エディタの「プロジェクトの設定」→「スクリプト プロ
 clasp や Apps Script API には、スクリプトプロパティを直接書き込む機能がない。
 そのため [`common.gs`](../common.gs) の `setScriptPropertyFromCli` を `clasp run`（Apps Script API の `scripts.run`）で呼んで保存する。
 
-- 更新できるのはシークレットだけ: `GITHUB_PAT` `NOTION_TOKEN` `SLACK_TOKEN` `GEMINI_API_KEY` `WEBHOOK_SECRET` `SLACK_SIGNING_SECRET`
+- 更新できるのはシークレットだけ: `GITHUB_PAT` `NOTION_TOKEN` `GEMINI_API_KEY` `WEBHOOK_SECRET`
 - `GITHUB_PAT` は GitHub API（`GET /user`）で有効か確かめてから保存する。GitHub が受け付けない値は保存しない
 - 出力には値を出さず、長さと末尾 4 文字だけを出す
 
@@ -26,7 +26,7 @@ clasp や Apps Script API には、スクリプトプロパティを直接書き
 3. 「OAuth 同意画面」を設定する
    - Google Workspace なら「内部」、個人の Gmail なら「外部」を選び、「テストユーザー」に GAS を実行しているアカウントを追加する
 4. GAS エディタ →「プロジェクトの設定」→「Google Cloud Platform（GCP）プロジェクト」→「プロジェクトを変更」に 1 のプロジェクト番号を入れる
-5. 紐付けを変えると権限の承認がやり直しになることがある。GAS エディタで任意の関数（例: `testSlackNotifyRoutes`）を 1 回実行し、承認画面が出たら許可する
+5. 紐付けを変えると権限の承認がやり直しになることがある。GAS エディタで任意の関数（例: `syncGithubRepoSelectOptions`）を 1 回実行し、承認画面が出たら許可する
 
 ### 2. OAuth クライアントを作る
 
