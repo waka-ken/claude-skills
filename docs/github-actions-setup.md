@@ -17,7 +17,6 @@
 |------|------|
 | `CLAUDE_CODE_OAUTH_TOKEN` | Claude Code OAuth（`claude setup-token` で生成。Pro/Max 枠を使用） |
 | `NOTION_TOKEN` | Notion Integration（オールタスク管理 / プロジェクトDBへ接続済み。コメント投稿権限も必要） |
-| `SLACK_TOKEN` | （任意）完了・失敗の DM 通知。GAS と同じ Bot Token（`xoxb-...`） |
 
 `GITHUB_TOKEN` は Actions 既定で足りる（contents / pull-requests）。
 
@@ -63,8 +62,10 @@ gh api repos/waka-ken/jackson-office-api/dispatches \
 3. `implement` job が Claude Code Action で実装し **Draft PR 作成まで**（デプロイ禁止）
 4. **品質ゲート**: 環境不足での断念記述や、実装タスクなのに docs のみ、デプロイ実行の記述は失敗扱い
 5. Notion `AIステータス` → `PR作成済`、`PR URL` 書き戻し + **結果コメント**（変更ファイル・対応サマリー）
-6. Slack DM に完了通知（`SLACK_TOKEN` 設定時）
-7. 失敗時 → `AI失敗` + `AI最終エラー` + コメント + Slack
+6. 失敗時 → `AI失敗` + `AI最終エラー` + コメント
+
+Slack には通知しない。結果は Notion のステータスとコメントで確認する。
+既存のリポで Secret `SLACK_TOKEN` を設定していた場合は、このひな形に入れ替えたあとに消してよい。
 
 ### 成果物の上限
 
