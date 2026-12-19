@@ -137,39 +137,29 @@ docker-compose.yml    # スタンドアロン実行用
 scripts/dev-shell.sh  # コンテナ起動ヘルパー
 scripts/gas-deploy.sh # *.gs を Apps Script へ反映（GitHub Actions から実行）
 .github/workflows/gas-deploy.yml  # main マージで GAS 自動反映
-common.gs             # GAS 共通ヘルパー
-github_dispatch.gs    # Notion → GitHub Dispatch 中継（GAS）
-notion_task_extractor.gs  # 議事録 → Notion タスク化（GAS）
-email_alert_ingestor.gs  # 必須対応メール監視 → Notion（GAS・停止中）
-gap_monitor.gs        # ギャップ監視 → Notion（GAS・停止中）
-morning_tasks.gs      # 毎朝のタスク一覧（GAS・停止中・廃止予定）
+retired.gs            # GAS の残りのトリガーを消すだけの受け口（GAS は終了）
 docs/notion-claude-pipeline-spec.md  # AIパイプライン仕様
-docs/mandatory-email-setup.md        # メール監視（停止中・再開手順）
 ```
 
-## GAS で動いている機能
+## GAS（終了）
 
-Slack への通知は送りません。結果は Notion（ステータス・コメント）と Apps Script の実行ログで確認します。
+GAS の機能は 2026-12-19 にすべて終了しました。
 
-| 機能 | 関数 | 状態 |
-|------|------|------|
-| 「AIに依頼」を GitHub に渡す | `pollAiRequests`（5 分ごと） | 稼働中 |
-| Notion からの Webhook | `doPost`（`WEBHOOK_SECRET` で認証） | 稼働中 |
-| 議事録からのタスク化 | `runDailyTaskReport` | 稼働中 |
-| メール監視（Gmail → Notion） | `pollEmailAlerts` | 停止中（2026-12-17）。再開手順: [docs/mandatory-email-setup.md](docs/mandatory-email-setup.md) |
-| ギャップ監視（docs → Notion） | `pollGapMonitor` | 停止中（2026-12-17）。再開手順: [gap_monitor.gs](gap_monitor.gs) の冒頭 |
-| 毎朝のタスク一覧 | `sendMorningTasks` | 停止中（2026-12-17）。廃止予定 |
+| 機能 | 移行先・状態 |
+|------|------|
+| 「AIに依頼」を GitHub に渡す（`pollAiRequests` / `doPost`） | jackson-office-api のまとめ役（project-flow）へ移行 |
+| 議事録からのタスク化（`runDailyTaskReport`） | 廃止 |
+| メール監視（`pollEmailAlerts`） | 廃止 |
+| ギャップ監視（`pollGapMonitor`） | 廃止 |
+| 毎朝のタスク一覧（`sendMorningTasks`） | 廃止 |
 
-停止中の関数は、トリガーが動くと自分のトリガーを消して終わります。
+[retired.gs](retired.gs) の各関数は、トリガーが動くと自分のトリガーを消して終わります。トリガーが無くなったのを確かめたら、Apps Script プロジェクトと関連ファイル（`retired.gs`・`scripts/gas-deploy.sh`・GAS 自動反映のワークフロー）を削除します。
 
 ## Notion × Claude 自動開発パイプライン
 
 仕様とセットアップ手順:
 
 - [仕様](docs/notion-claude-pipeline-spec.md)
-- [Notion Automation](docs/notion-automation-setup.md)
+- [AI依頼の起動方法](docs/notion-automation-setup.md)
 - [GitHub Actions 導入](docs/github-actions-setup.md)
 - [GAS 自動反映（main マージ → Apps Script）](docs/gas-auto-deploy.md)
-- [スクリプトプロパティを CLI で更新（GITHUB_PAT など）](docs/gas-cli-properties.md)
-- [必須対応メール → Notion 提案](docs/mandatory-email-to-notion-proposal.md)
-- [必須対応メール監視（停止中・再開手順）](docs/mandatory-email-setup.md)
