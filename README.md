@@ -22,7 +22,7 @@ claude
 ```
 
 ブラウザ認証が完了すれば、以降はコンテナ再ビルド後も `~/.claude` ボリュームに認証情報が保持されます。
-Claude Code 拡張・ESLint・Prettier は初回に自動でインストールされ、ボリュームに保持されるため再ビルド後に入れ直す必要はありません。
+Claude Code 拡張・Prettier は初回に自動でインストールされ、ボリュームに保持されるため再ビルド後に入れ直す必要はありません。
 方法 A と方法 B は同じコンテナ・同じボリュームを使うため、どちらで認証しても共有されます。
 
 ### 方法 B: docker compose でシェルに入る
@@ -135,9 +135,6 @@ docker compose down
   install-extensions.sh  # 拡張の自動インストール（Attach でも動く）
 docker-compose.yml    # スタンドアロン実行用
 scripts/dev-shell.sh  # コンテナ起動ヘルパー
-scripts/gas-deploy.sh # *.gs を Apps Script へ反映（GitHub Actions から実行）
-.github/workflows/gas-deploy.yml  # main マージで GAS 自動反映
-retired.gs            # GAS の残りのトリガーを消すだけの受け口（GAS は終了）
 docs/notion-claude-pipeline-spec.md  # AIパイプライン仕様
 ```
 
@@ -153,7 +150,7 @@ GAS の機能は 2026-12-19 にすべて終了しました。
 | ギャップ監視（`pollGapMonitor`） | 廃止 |
 | 毎朝のタスク一覧（`sendMorningTasks`） | 廃止 |
 
-[retired.gs](retired.gs) の各関数は、トリガーが動くと自分のトリガーを消して終わります。トリガーが無くなったのを確かめたら、Apps Script プロジェクトと関連ファイル（`retired.gs`・`scripts/gas-deploy.sh`・GAS 自動反映のワークフロー）を削除します。
+GAS のコード・自動反映・lint の設定はこのリポから削除済みです。
 
 ## Notion × Claude 自動開発パイプライン
 
@@ -162,4 +159,3 @@ GAS の機能は 2026-12-19 にすべて終了しました。
 - [仕様](docs/notion-claude-pipeline-spec.md)
 - [AI依頼の起動方法](docs/notion-automation-setup.md)
 - [GitHub Actions 導入](docs/github-actions-setup.md)
-- [GAS 自動反映（main マージ → Apps Script）](docs/gas-auto-deploy.md)
