@@ -2,14 +2,14 @@
 
 ## 1. 全体システム構造（データの流れ）
 
-タスク管理（Notion）、中継（Google Apps Script）、実行（GitHub Actions）の3つが、以下の流れで完全に連携する。
+タスク管理（Notion）、中継（jackson-office-api のまとめ役）、実行（GitHub Actions）の3つが、以下の流れで完全に連携する。
 
 ```
 [ 1. Notion（司令塔） ]
   │  ・タスク本文に仕様を書く
   │  ・AIステータスを「AIに依頼」に変更
-  ▼ 【Webhook (HTTPS POST)】 page_id + secret
-[ 2. Google Apps Script（中継役） ] ※Web App / doPost
+  ▼ 【5 分ごとの確認】
+[ 2. jackson-office-api project-flow（中継役） ] ※checkDevDispatch
   │  ・タスク本文（背景/やること/完了条件）を取得
   │  ・タスクの GitHubリポジトリ（無ければプロジェクト）を解決
   │  ・Repository Dispatch API を呼び出す
@@ -34,7 +34,7 @@
 | プロパティ | 型 | 用途 |
 |------------|-----|------|
 | `AIステータス` | select | `AIに依頼` / `AI設計中` / `AI実装中` / `PR作成済` / `AI失敗` |
-| `GitHubリポジトリ` | **select** | PR 作成先。選択肢はプロジェクト管理に登録されたリポを同期 |
+| `GitHubリポジトリ` | **select** | PR 作成先。選択肢は手で管理する |
 | `PR URL` | url | 作成された PR |
 | `AI最終エラー` | text | 失敗時メッセージ |
 | `Dispatch ID` | text | 冪等・追跡用 |
@@ -51,62 +51,36 @@
    - **複数**ならタスク側の明示選択を必須（連結文字列をそのまま Dispatch すると GitHub 404 になる）
 3. どちらも無ければ `AI失敗`
 
-**選択肢の同期:** プロジェクトDBにリポを追加・変更したら、GAS で `syncGithubRepoSelectOptions()` を実行する（`setupAiDispatchPollTrigger` でも同期される）。
+**選択肢の管理:** 自動では同期しない。プロジェクトDBにリポを追加したら、タスクDBの `GitHubリポジトリ` の選択肢にも手で追加する。
+
+**種別:** リポを空のまま（プロジェクトのフォールバック）で使うタスクは `種別` = `開発` にする。`種別` もリポも空だと運用タスクとみなされ、起動しない。
 
 ## 3. 使用ツールとそれぞれの役割
 
 | ツール名 | 役割 | 処理内容 |
 |----------|------|----------|
 | Notion | 司令塔 | 本文で仕様、`AIステータス` で起動、AIメタで進捗把握 |
-| Google Apps Script（`doPost`） | 中継 | Webhook受信 → 本文取得 → リポ解決 → Repository Dispatch |
+| jackson-office-api project-flow | 中継 | 5 分ごとに `AIに依頼` を確認 → 本文取得 → リポ解決 → Repository Dispatch |
 | GitHub Actions | 実行 | クローンし Claude を実行 |
 | Claude API（Phase 1） | 設計 | `.ai_todo.md` 生成 |
 | 公式 Claude Code Action（Phase 2） | 実装 | コード修正・テスト・PR |
 
-## 4. 中継（Google Apps Script）
+## 4. 中継（jackson-office-api のまとめ役）
 
-実装ファイル: `github_dispatch.gs`（共通は `common.gs`）
+2026-12-19 に Google Apps Script から jackson-office-api の project-flow Lambda（`checkDevDispatch`）へ移行した。実装と設定の正は jackson-office-api の `docs/project-flow-orchestrator.md`。
 
-### スクリプトプロパティ
+### 処理
 
-| プロパティ | 用途 |
-|------------|------|
-| `NOTION_TOKEN` | タスク本文・リポ解決に使用 |
-| `GITHUB_PAT` | Repository Dispatch 認証 |
-| `WEBHOOK_SECRET` | Notion → GAS 簡易認証 |
+1. 5 分ごとに `AIステータス=AIに依頼` のタスクを取得（運用タスクは対象外）
+2. 先行タスク（ブロッカー）が済んでいなければ待つ
+3. `GitHubリポジトリ` を解決（タスク優先 → プロジェクトフォールバック。決まらなければ `AI失敗`）
+4. 対象リポのデフォルトブランチに `.github/workflows/notion-ai-task.yml` があるか確認（無ければ `AI失敗`）
+5. ブロック API で本文を取得し「背景 / やること / 完了条件」を抽出
+6. `AIステータス=AI設計中`、`Dispatch ID`（再依頼は同じ ID）、`タグ=進行中`、`AI最終エラー` を空に → Notion コメント「受付」
+7. `POST /repos/{owner}/{repo}/dispatches`（`event_type: notion-ai-task`）
+8. 失敗: `AI失敗` + `AI最終エラー` + Notion コメント。一時的なエラー（5xx・ネットワーク）は状態を変えずに次の回でやり直す
 
-### 受信（From: Notion Automation）
-
-```json
-{
-  "secret": "<WEBHOOK_SECRET>",
-  "page_id": "<タスクページID>"
-}
-```
-
-### GAS 内部処理
-
-1. `secret` 検証
-2. Notion でタスク取得（タイトル・AIステータス・プロジェクト relation）
-3. ブロック API で本文を取得し「背景 / やること / 完了条件」を抽出
-4. `GitHubリポジトリ` を解決（タスク優先 → プロジェクトフォールバック。未設定なら `AI失敗`）
-5. **重複スキップ**: 同一リポで、実行中（`AI設計中` / `AI実装中`）または同ポーリング内で先に Dispatch したタスクと類似なら Dispatch せず `AI失敗`（`重複スキップ:` メッセージ）
-6. `POST /repos/{owner}/{repo}/dispatches`（`event_type: notion-ai-task`）
-7. 成功: `AIステータス=AI設計中`、`Dispatch ID` 記録、Notion コメント「受付」
-8. 失敗: `AI失敗` + `AI最終エラー` + Notion コメント
-
-### 重複スキップ規則（Dispatch 前）
-
-同趣旨タスクの同時実行を防ぐため、**GitHub Actions / Claude 起動前**に GAS で判定する。
-
-| 項目 | 内容 |
-|------|------|
-| 比較相手 | 同ポーリング内で先に通したタスク、および Notion 上の `AI設計中` / `AI実装中` |
-| 同バッチの優先 | `created_time` が古い方を採用 |
-| 一致条件 | 同一 `GitHubリポジトリ` かつ（本文の Message-ID 完全一致 **または** 正規化タイトルの Jaccard ≥ 0.55 かつ共通トークン ≥ 2） |
-| スキップ時 | `AIステータス=AI失敗`、`AI最終エラー` / コメントに `重複スキップ:` と勝者タスク URL |
-
-ポーリング（`pollAiRequests`）でも Webhook（`doPost`）でも同じ判定を通る。
+GAS にあった「同趣旨タスクの重複スキップ（タイトルの類似度判定）」は移していない。
 
 ### Repository Dispatch payload（client_payload）
 
@@ -115,16 +89,15 @@
 | `notion_page_id` | タスクページ ID |
 | `title` | タスクタイトル |
 | `background` / `todo` / `done_criteria` | 本文から抽出 |
-| `body_markdown` | 本文生テキスト |
+| `body_markdown` | 本文の Markdown |
+| `repository` | 起動先リポ（`owner/name`） |
+| `dispatch_id` | Dispatch ID |
 
-## 5. Notion からの起動（無料プラン）
+## 5. Notion からの起動
 
-Notion オートメーションは有料のため、**GAS の5分ポーリング**で `AIステータス=AIに依頼` を検知する。
+Notion オートメーション（Webhook）は使わない。まとめ役が 5 分ごとに確認する。
 
 詳細: [`docs/notion-automation-setup.md`](notion-automation-setup.md)
-
-- 関数: `pollAiRequests` / 初期設定: `setupAiDispatchPollTrigger`
-- Web App（`doPost`）は有料プラン向けの任意オプション
 
 ## 6. GitHub Actions（対象リポ）
 

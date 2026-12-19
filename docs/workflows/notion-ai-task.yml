@@ -6,7 +6,7 @@
 #                              生成: `claude setup-token`
 #   NOTION_TOKEN             - Notion 書き戻し用インテグレーション
 #
-# トリガー: GAS からの repository_dispatch (event_type: notion-ai-task)
+# トリガー: jackson-office-api のまとめ役からの repository_dispatch (event_type: notion-ai-task)
 #
 # 注意: CI は無人実行のため permission-mode は bypassPermissions を使う。
 #       （承認プロンプト待ちでターンを浪費させない）

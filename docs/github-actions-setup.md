@@ -32,9 +32,9 @@ gh api -X PATCH repos/OWNER/REPO -f delete_branch_on_merge=true
 
 AI が作る `ai/notion-*` ブランチが、PR マージ後に残らないようにするため。
 
-## 3. PAT（GAS 側）との関係
+## 3. 起動側トークンとの関係
 
-GAS の `GITHUB_PAT` は対象リポへ `repository_dispatch` を送るため、少なくとも:
+`repository_dispatch` を送るのは jackson-office-api のまとめ役（トークンは jackson-office-api 側の設定）。対象リポへ送るには、少なくとも:
 
 - `repo`
 - `workflow`（private リポで dispatch する場合に必要になることが多い）
